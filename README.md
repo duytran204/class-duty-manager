@@ -10,11 +10,11 @@
 - Cập nhật trạng thái, tổ trưởng/lớp trưởng xác nhận.
 - Báo cáo vi phạm: chỉ số lần đã xác nhận và không được miễn; cảnh báo khi > 3 lần/tuần.
 - Yêu cầu trực nhật bổ sung.
-- Trang lịch sử thông báo, tùy chọn loại thông báo.
+- Trang lịch sử thông báo; các công tắc tùy chọn thông báo hiện chưa lưu cấu hình người dùng.
 - Supabase Auth/Postgres và chính sách RLS khởi tạo.
 - PWA manifest, service worker FCM và Edge Function gửi push mẫu.
 
-**Trạng thái bàn giao:** Đây là bộ mã nguồn triển khai được, không phải website đã được đưa lên Internet. Chế độ xem thử dùng dữ liệu tạm trong bộ nhớ; dữ liệu chỉ lưu lâu dài sau khi kết nối Supabase. Push thật cần cấu hình Firebase và triển khai hàm server. Cần hoàn tất các bước dưới đây trước khi dùng chính thức.
+**Trạng thái bàn giao:** Đây là bộ mã nguồn triển khai được, không phải website đã được đưa lên Internet. Chế độ xem thử dùng dữ liệu tạm trong bộ nhớ; dữ liệu chỉ lưu lâu dài sau khi kết nối Supabase. Push thật cần cấu hình Firebase và triển khai hàm server có kiểm tra vai trò; chưa có luồng đăng ký FCM token ở giao diện. Cần hoàn tất các bước dưới đây trước khi dùng chính thức.
 
 ## 1. Yêu cầu
 
@@ -36,20 +36,31 @@ Mở địa chỉ Vite hiển thị trong terminal. Khi chưa điền biến Sup
 ## 3. Kết nối cơ sở dữ liệu và đăng nhập
 
 1. Tạo project tại https://supabase.com.
-2. Mở SQL Editor, chạy toàn bộ `supabase/schema.sql`.
-3. Vào Project Settings → API, sao chép Project URL và anon/public key.
-4. Điền vào `.env`:
+2. Mở SQL Editor, chạy toàn bộ `supabase/schema.sql` một lần trên project mới.
+3. Chạy tiếp `supabase/migrations/20261229_security_and_makeup.sql` để bổ sung trực bù và thay các chính sách RLS cũ bằng chính sách giới hạn theo vai trò/tổ.
+4. Vào Project Settings → API, sao chép Project URL và anon/public key.
+5. Điền vào `.env`:
    - `VITE_SUPABASE_URL`
    - `VITE_SUPABASE_ANON_KEY`
-5. Khởi động lại `npm run dev`.
-6. Trong Supabase Authentication → Users, tạo tài khoản cho lớp trưởng, tổ trưởng, thành viên và giáo viên.
-7. Trigger tự tạo hồ sơ cơ bản trong `profiles`. Cập nhật tên, mã học sinh, `team_id` và `role` trong Table Editor.
-8. Gán `leader_id` cho từng tổ trong bảng `teams`.
-9. Chỉ định duy nhất một tài khoản `class_leader` ban đầu bằng Table Editor. Không cho người dùng tự nâng quyền qua giao diện.
+6. Khởi động lại `npm run dev`.
+7. Trong Supabase Authentication → Users, tạo tài khoản Auth cho giáo viên/lớp trưởng.
+8. Trigger tự tạo hồ sơ cơ bản trong `profiles`. Cấp quyền quản trị cho giáo viên bằng SQL Editor (thay email mẫu):
+```sql
+update public.profiles set role='teacher'
+where id=(select id from auth.users where email='teacher@example.com');
+```
+Tài khoản học sinh/tổ trưởng nên được tạo qua Edge Function `create-account` để có Auth user và hồ sơ đồng bộ.
+9. Gán `leader_id` cho từng tổ trong bảng `teams` nếu cần.
+10. Không cho người dùng tự nâng quyền qua giao diện. Vai trò `teacher` và `class_leader` đều có quyền quản trị.
 
 ### Tạo tài khoản học sinh
 
-Tạo Auth user trong Supabase Dashboard (hoặc dùng quy trình mời tài khoản do quản trị viên kiểm soát), sau đó cập nhật `profiles`. Không tạo hồ sơ độc lập không có Auth user.
+Deploy Edge Function `create-account` và đặt secrets `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` trong Supabase Functions. Giữ JWT verification bật. Giao diện thêm học sinh sẽ gọi function này; mật khẩu tối thiểu 8 ký tự. Không đưa service-role key vào `.env` frontend.
+
+Triển khai function:
+```bash
+supabase functions deploy create-account
+```
 
 ## 4. Push notification (FCM)
 
@@ -99,9 +110,9 @@ npm run build
 ## 7. Phân quyền
 
 - `class_leader`: quản lý lớp và lịch trực.
-- `team_leader`: xem và thao tác trong tổ của mình.
-- `member`: cập nhật nhiệm vụ được giao.
-- `teacher`: xem dữ liệu theo quyền đọc.
+- `team_leader`: xem dữ liệu trong tổ mình, tạo nhiệm vụ trong tổ và cập nhật tiến độ; không được xác nhận vi phạm hoặc xóa nhiệm vụ.
+- `member`: chỉ xem nhiệm vụ được giao và cập nhật tiến độ của nhiệm vụ đó.
+- `teacher`: quyền quản trị lớp, tương đương `class_leader`.
 
 RLS trong `schema.sql` là lớp bảo vệ dữ liệu ở database. Trước khi sử dụng thật, cần kiểm thử ma trận quyền bằng các tài khoản ở từng vai trò. Không chia sẻ service-role key cho trình duyệt.
 
