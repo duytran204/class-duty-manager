@@ -44,7 +44,7 @@ export default function App() {
   const [studentForm,setStudentForm] = useState({full_name:'',student_code:'',team_id:demoTeams[0].id,role:'member' as Role,password:''})
   const [dutyForm,setDutyForm] = useState({team_id:demoTeams[0].id})
   const [weekStart,setWeekStart] = useState(weekKey(today))
-  const [dailyAssignees,setDailyAssignees] = useState<Record<string,string>>({})
+  const [dailyAssignees,setDailyAssignees] = useState<Record<string,string[]>>({})
   const [period,setPeriod] = useState('week')
   const [filterTeam,setFilterTeam] = useState('all')
   const [toast,setToast] = useState('')
@@ -124,35 +124,44 @@ export default function App() {
   async function removeStudent(s:Student){if(!canManage)return;if(!supabase){setStudents(v=>v.filter(x=>x.id!==s.id));return}setError('Không thể xóa hồ sơ trực tiếp từ trình duyệt. Hãy khóa/xóa tài khoản qua quy trình quản trị Supabase để tránh hồ sơ mồ côi.')}
   function openDutyPlanner(){
     const teamId=role==='team_leader'&&myTeamId?myTeamId:dutyForm.team_id
-    const next:Record<string,string>={}
-    for(const d of duties){if(d.team_id===teamId&&d.week_key===weekStart&&d.task_name===DUTY_TASK)next[d.duty_date]=d.assignee_id||''}
+    const next:Record<string,string[]>={}
+    for(const d of duties){if(d.team_id===teamId&&d.week_key===weekStart&&d.task_name===DUTY_TASK&&d.assignee_id){if(!next[d.duty_date])next[d.duty_date]=[];if(next[d.duty_date].length<2)next[d.duty_date].push(d.assignee_id)}}
     setDutyForm({team_id:teamId});setDailyAssignees(next);setShowDuty(true)
   }
   async function saveDuty(e:React.FormEvent){
     e.preventDefault()
     if(!canAssign)return
     const dates=weekdays(weekStart)
-    const missing=dates.filter(date=>!dailyAssignees[date])
-    if(missing.length){setError('Hãy chọn thành viên trực cho đủ 5 ngày từ thứ Hai đến thứ Sáu.');return}
-    const assignments=dates.map(date=>({
+    const invalid=dates.find(date=>{
+      const selected=(dailyAssignees[date]||[]).filter(Boolean)
+      return selected.length===0 || selected.length>2 || new Set(selected).size!==selected.length
+    })
+    if(invalid){setError('Mỗi ngày cần chọn ít nhất một học sinh; học sinh thứ hai không bắt buộc và không được chọn trùng.');return}
+    const assignments=dates.flatMap(date=>(dailyAssignees[date]||[]).filter(Boolean).map(assignee_id=>({
       team_id:dutyForm.team_id,duty_date:date,week_key:weekStart,task_name:DUTY_TASK,
-      assignee_id:dailyAssignees[date],status:'todo' as const,confirmed:false,excused:false,
-      created_by:profile?.id
-    }))
+      assignee_id,status:'todo' as const,confirmed:false,excused:false,created_by:profile?.id
+    })))
     setBusy(true);setError('')
     if(!supabase){
-      setDuties(v=>[...assignments.map((item,i)=>({...item,id:`demo-duty-${Date.now()}-${i}`} as Duty)),...v])
+      const next=assignments.map((item,i)=>({...item,id:`demo-duty-${Date.now()}-${i}`} as Duty))
+      setDuties(v=>[...v.filter(d=>!(d.team_id===dutyForm.team_id&&d.week_key===weekStart&&d.task_name===DUTY_TASK)),...next])
       setBusy(false);setShowDuty(false);flash('Đã lưu phân công trực nhật trong tuần');return
     }
-    const {data:existing,error:readError}=await supabase.from('duties').select('id,duty_date')
-      .eq('team_id',dutyForm.team_id).eq('week_key',weekStart).eq('task_name',DUTY_TASK)
+    const {data:existing,error:readError}=await supabase.from('duties').select('id,duty_date,assignee_id')
+      .eq('team_id',dutyForm.team_id).eq('week_key',weekStart).eq('task_name',DUTY_TASK).order('created_at')
     if(readError){setBusy(false);setError(readError.message);return}
-    for(const item of assignments){
-      const current=existing?.find(d=>d.duty_date===item.duty_date)
-      const result=current
-        ? await supabase.from('duties').update({assignee_id:item.assignee_id}).eq('id',current.id)
-        : await supabase.from('duties').insert(item)
-      if(result.error){setBusy(false);setError(result.error.message);return}
+    for(const date of dates){
+      const wanted=(dailyAssignees[date]||[]).filter(Boolean)
+      const current=(existing||[]).filter(d=>d.duty_date===date)
+      for(let i=0;i<Math.max(wanted.length,current.length);i++){
+        let result
+        if(current[i]) result=await supabase.from('duties').update({assignee_id:wanted[i]||null}).eq('id',current[i].id)
+        else if(wanted[i]) result=await supabase.from('duties').insert({
+          team_id:dutyForm.team_id,duty_date:date,week_key:weekStart,task_name:DUTY_TASK,
+          assignee_id:wanted[i],status:'todo',confirmed:false,excused:false,created_by:profile?.id
+        })
+        if(result?.error){setBusy(false);setError(result.error.message);return}
+      }
     }
     setBusy(false);setShowDuty(false);setDailyAssignees({});await loadDuties();flash('Đã lưu phân công trực nhật trong tuần')
   }
@@ -199,7 +208,7 @@ export default function App() {
     </section>}
     {tab==='settings'&&<section className="content"><PageHeading title="Cài đặt" desc="Cấu hình tài khoản và thông báo trên thiết bị."/><div className="settings-layout"><div className="panel"><h3>Tài khoản hiện tại</h3><div className="account-box"><div className="avatar large">{profile?.full_name?.[0]||'L'}</div><div><b>{profile?.full_name||'Chế độ xem thử'}</b><p className="muted">{session?.user?.email||'Chưa có email'}</p><span className="role-tag">{roleNames[role]}</span></div></div><button className="secondary" onClick={signOut}><LogOut size={16}/> Đăng xuất</button></div><div className="panel"><h3>Thông báo trên điện thoại</h3><p className="muted">Cho phép trình duyệt gửi thông báo khi đến lịch trực, có thay đổi phân công hoặc yêu cầu trực bổ sung.</p><button className="primary" onClick={enablePush}><Bell size={16}/> Yêu cầu quyền thông báo</button><p className="fine-print">Push khi đóng website cần Firebase Web Push, service worker và hàm gửi tin phía máy chủ được cấu hình. iPhone cần iOS/iPadOS 16.4 trở lên và website được thêm vào Màn hình chính.</p></div><div className="panel"><h3>Ứng dụng</h3><p className="muted">Class Duty Manager · PWA</p><button className="secondary" onClick={()=>window.location.reload()}><RefreshCw size={16}/> Tải lại ứng dụng</button></div></div></section>}
     </main>
-    {showDuty&&<Modal title="Phân công trực nhật theo tuần" close={()=>setShowDuty(false)}><form className="modal-form" onSubmit={saveDuty}><label>Tổ<select disabled={!canManage} value={dutyForm.team_id} onChange={e=>{setDutyForm({team_id:e.target.value});setDailyAssignees({})}}>{teams.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label><label>Tuần bắt đầu (chọn ngày bất kỳ trong tuần)<input type="date" value={weekStart} onChange={e=>{setWeekStart(weekKey(e.target.value));setDailyAssignees({})}} required/></label><p className="muted">Mỗi ngày chỉ có một mục “Trực nhật”. Tổ trưởng chọn một thành viên trong tổ cho từng ngày từ thứ Hai đến thứ Sáu.</p>{weekdays(weekStart).map((date,i)=><label key={date}>{['Thứ Hai','Thứ Ba','Thứ Tư','Thứ Năm','Thứ Sáu'][i]} · {new Date(date+'T12:00:00').toLocaleDateString('vi-VN')}<select required value={dailyAssignees[date]||''} onChange={e=>setDailyAssignees(v=>({...v,[date]:e.target.value}))}><option value="">Chọn thành viên</option>{students.filter(s=>s.team_id===dutyForm.team_id&&s.role!=='teacher'&&s.role!=='class_leader').map(s=><option key={s.id} value={s.id}>{s.full_name}</option>)}</select></label>)}<button className="primary full" disabled={busy}>{busy?'Đang lưu...':'Lưu phân công tuần'}</button></form></Modal>}
+    {showDuty&&<Modal title="Phân công trực nhật theo tuần" close={()=>setShowDuty(false)}><form className="modal-form" onSubmit={saveDuty}><label>Tổ<select disabled={!canManage} value={dutyForm.team_id} onChange={e=>{setDutyForm({team_id:e.target.value});setDailyAssignees({})}}>{teams.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label><label>Tuần bắt đầu (chọn ngày bất kỳ trong tuần)<input type="date" value={weekStart} onChange={e=>{setWeekStart(weekKey(e.target.value));setDailyAssignees({})}} required/></label><p className="muted">Mỗi ngày có thể phân công tối đa 2 học sinh. Học sinh thứ hai không bắt buộc.</p>{weekdays(weekStart).map((date,i)=><div key={date}><label>{['Thứ Hai','Thứ Ba','Thứ Tư','Thứ Năm','Thứ Sáu'][i]} · {new Date(date+'T12:00:00').toLocaleDateString('vi-VN')}<select required value={(dailyAssignees[date]||[])[0]||''} onChange={e=>setDailyAssignees(v=>({...v,[date]:[e.target.value,(v[date]||[])[1]||'']}))}><option value="">Chọn học sinh thứ nhất</option>{students.filter(s=>s.team_id===dutyForm.team_id&&s.role!=='teacher'&&s.role!=='class_leader').map(s=><option key={s.id} value={s.id}>{s.full_name}</option>)}</select></label><label>Học sinh thứ hai (không bắt buộc)<select value={(dailyAssignees[date]||[])[1]||''} onChange={e=>setDailyAssignees(v=>({...v,[date]:[(v[date]||[])[0]||'',e.target.value]}))}><option value="">Không chọn</option>{students.filter(s=>s.team_id===dutyForm.team_id&&s.role!=='teacher'&&s.role!=='class_leader'&&s.id!==(dailyAssignees[date]||[])[0]).map(s=><option key={s.id} value={s.id}>{s.full_name}</option>)}</select></label></div>)}<button className="primary full" disabled={busy}>{busy?'Đang lưu...':'Lưu phân công tuần'}</button></form></Modal>}
     {showStudent&&<Modal title="Thêm học sinh" close={()=>setShowStudent(false)}><form className="modal-form" onSubmit={addStudent}><label>Họ và tên<input required value={studentForm.full_name} onChange={e=>setStudentForm({...studentForm,full_name:e.target.value})}/></label><label>Mã học sinh<input required value={studentForm.student_code} onChange={e=>setStudentForm({...studentForm,student_code:e.target.value})}/></label><label>Mật khẩu tạm thời<input type="password" minLength={8} maxLength={72} required value={studentForm.password} onChange={e=>setStudentForm({...studentForm,password:e.target.value})}/></label><label>Tổ<select value={studentForm.team_id} onChange={e=>setStudentForm({...studentForm,team_id:e.target.value})}>{teams.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label><label>Vai trò<select value={studentForm.role} onChange={e=>setStudentForm({...studentForm,role:e.target.value as Role})}><option value="member">Thành viên</option><option value="team_leader">Tổ trưởng</option></select></label><button className="primary full" disabled={busy}>{busy?'Đang tạo tài khoản...':'Thêm học sinh'}</button></form></Modal>}
     {toast&&<div className="toast">{toast}</div>}
   </div>
