@@ -212,3 +212,37 @@ for each row execute procedure public.handle_new_user();
 -- Initial four teams (profiles are linked after student accounts are created).
 insert into public.teams(name) values ('Tổ 1'),('Tổ 2'),('Tổ 3'),('Tổ 4')
 on conflict(name) do nothing;
+
+
+-- Weekly planner: persist school days with no duty assignment.
+create table public.duty_day_offs (
+  id uuid primary key default gen_random_uuid(),
+  team_id uuid not null references public.teams(id) on delete cascade,
+  duty_date date not null,
+  week_key date not null,
+  created_by uuid references public.profiles(id) on delete set null,
+  created_at timestamptz not null default now(),
+  unique (team_id, duty_date)
+);
+alter table public.duty_day_offs enable row level security;
+create policy "duty days off visible by team" on public.duty_day_offs
+for select to authenticated using (public.is_class_leader() or team_id=public.current_team());
+create policy "leaders manage duty days off" on public.duty_day_offs
+for insert to authenticated with check (
+  public.is_class_leader()
+  or (public.current_role()='team_leader'::public.app_role and team_id=public.current_team())
+);
+create policy "leaders update duty days off" on public.duty_day_offs
+for update to authenticated using (
+  public.is_class_leader()
+  or (public.current_role()='team_leader'::public.app_role and team_id=public.current_team())
+) with check (
+  public.is_class_leader()
+  or (public.current_role()='team_leader'::public.app_role and team_id=public.current_team())
+);
+create policy "leaders delete duty days off" on public.duty_day_offs
+for delete to authenticated using (
+  public.is_class_leader()
+  or (public.current_role()='team_leader'::public.app_role and team_id=public.current_team())
+);
+grant select,insert,update,delete on public.duty_day_offs to authenticated;
