@@ -212,7 +212,7 @@ export default function App() {
         authDomain:import.meta.env.VITE_FIREBASE_AUTH_DOMAIN!,
         projectId:import.meta.env.VITE_FIREBASE_PROJECT_ID!,
         messagingSenderId:import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID!,
-        appId:import.meta.env.VITE_FIREBASE_APP_ID
+        appId:import.meta.env.VITE_FIREBASE_APP_ID!
       }
       if(!firebase.apps.length)firebase.initializeApp(firebaseConfig)
       const swUrl=new URL('/firebase-messaging-sw.js',window.location.origin)
