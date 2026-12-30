@@ -1,24 +1,12 @@
 -- Normalize the duty catalog to one category while preserving existing duty rows.
 -- Existing task records remain in place; only their category label is normalized.
-DO $$
-DECLARE
-  constraint_row record;
-BEGIN
-  FOR constraint_row IN
-    SELECT conname
-    FROM pg_constraint
-    WHERE conrelid = 'public.duties'::regclass
-      AND contype = 'c'
-      AND pg_get_constraintdef(oid) ILIKE '%task_name%'
-  LOOP
-    EXECUTE format('ALTER TABLE public.duties DROP CONSTRAINT %I', constraint_row.conname);
-  END LOOP;
-END;
-$$;
-
+-- The existing production schema uses this exact constraint name.
 UPDATE public.duties
 SET task_name = 'Trực nhật'
 WHERE task_name IS DISTINCT FROM 'Trực nhật';
+
+ALTER TABLE public.duties
+  DROP CONSTRAINT duties_task_name_check;
 
 ALTER TABLE public.duties
   ADD CONSTRAINT duties_task_name_check
