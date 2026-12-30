@@ -185,7 +185,52 @@ export default function App() {
   async function deleteDuty(d:Duty){if(!canManage)return;if(!supabase){setDuties(v=>v.filter(x=>x.id!==d.id));return}const {error}=await supabase.from('duties').delete().eq('id',d.id);if(error)setError(error.message);else loadDuties()}
   async function requestMakeup(team:Team){if(!canManage)return;const msg=prompt(`Lý do yêu cầu ${team.name} trực nhật bổ sung:`);if(msg===null)return;if(!supabase){flash(`Đã tạo yêu cầu trực bổ sung cho ${team.name}`);return}const {error}=await supabase.from('makeup_duties').insert({team_id:team.id,reason:msg,status:'scheduled'});if(error)setError(error.message);else flash('Đã tạo lịch trực bổ sung')}
   async function markRead(n:Notice){if(!supabase)return;await supabase.from('notifications').update({read_at:new Date().toISOString()}).eq('id',n.id);loadNotices()}
-  async function enablePush(){if(!('Notification'in window)||!('serviceWorker'in navigator)){flash('Trình duyệt không hỗ trợ thông báo');return}const permission=await Notification.requestPermission();if(permission!=='granted'){flash('Bạn chưa cấp quyền thông báo');return}flash('Đã cấp quyền trình duyệt. Cần cấu hình Firebase để đăng ký thiết bị nhận push.')}
+  const pushConfigured=Boolean(import.meta.env.VITE_FIREBASE_API_KEY&&import.meta.env.VITE_FIREBASE_AUTH_DOMAIN&&import.meta.env.VITE_FIREBASE_PROJECT_ID&&import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID&&import.meta.env.VITE_FIREBASE_APP_ID&&import.meta.env.VITE_FIREBASE_VAPID_KEY)
+  async function loadFirebaseScript(src:string){
+    await new Promise<void>((resolve,reject)=>{
+      const existing=document.querySelector(`script[data-firebase-src="${src}"]`) as HTMLScriptElement|null
+      if(existing){if((existing as any).dataset.loaded==='true'){resolve();return}existing.addEventListener('load',()=>resolve(),{once:true});existing.addEventListener('error',()=>reject(new Error('Không tải được Firebase SDK.')),{once:true});return}
+      const script=document.createElement('script');script.src=src;script.async=true;script.dataset.firebaseSrc=src
+      script.onload=()=>{script.dataset.loaded='true';resolve()}
+      script.onerror=()=>reject(new Error('Không tải được Firebase SDK.'))
+      document.head.appendChild(script)
+    })
+  }
+  async function enablePush(){
+    if(!supabase||!session?.user){flash('Bạn cần đăng nhập để bật thông báo.');return}
+    if(!pushConfigured){flash('Firebase chưa được cấu hình cho website.');return}
+    if(!('Notification'in window)||!('serviceWorker'in navigator)){flash('Trình duyệt này chưa hỗ trợ thông báo đẩy.');return}
+    try{
+      const permission=await Notification.requestPermission()
+      if(permission!=='granted'){flash('Bạn chưa cấp quyền thông báo.');return}
+      await loadFirebaseScript('https://www.gstatic.com/firebasejs/10.13.2/firebase-app-compat.js')
+      await loadFirebaseScript('https://www.gstatic.com/firebasejs/10.13.2/firebase-messaging-compat.js')
+      const firebase=(window as typeof window & {firebase?:any}).firebase
+      if(!firebase)throw new Error('Firebase SDK chưa sẵn sàng.')
+      const firebaseConfig={
+        apiKey:import.meta.env.VITE_FIREBASE_API_KEY,
+        authDomain:import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+        projectId:import.meta.env.VITE_FIREBASE_PROJECT_ID,
+        messagingSenderId:import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+        appId:import.meta.env.VITE_FIREBASE_APP_ID
+      }
+      if(!firebase.apps.length)firebase.initializeApp(firebaseConfig)
+      const swUrl=new URL('/firebase-messaging-sw.js',window.location.origin)
+      Object.entries(firebaseConfig).forEach(([key,value])=>swUrl.searchParams.set(key,value))
+      const registration=await navigator.serviceWorker.register(swUrl.toString(),{scope:'/'})
+      const messaging=firebase.messaging()
+      const token=await messaging.getToken({vapidKey:import.meta.env.VITE_FIREBASE_VAPID_KEY,serviceWorkerRegistration:registration})
+      if(!token)throw new Error('Firebase chưa cấp được mã thiết bị. Hãy kiểm tra Web Push certificate key (VAPID).')
+      const {error:saveError}=await supabase.from('push_tokens').upsert({
+        user_id:session.user.id,fcm_token:token,device_label:navigator.userAgent.slice(0,180)
+      },{onConflict:'fcm_token'})
+      if(saveError)throw saveError
+      flash('Đã bật thông báo trên thiết bị này.')
+    }catch(err){
+      console.error('Enable push failed:',err)
+      flash(err instanceof Error?err.message:'Không thể bật thông báo. Hãy thử lại.')
+    }
+  }
   const nav=[['dashboard','Tổng quan',LayoutDashboard],['schedule','Lịch trực nhật',CalendarDays],['tasks','Nhiệm vụ',ClipboardCheck],['students','Học sinh & tổ',Users],['reports','Thống kê',BarChart3],['notifications','Thông báo',Bell],['settings','Cài đặt',Settings]] as const
   const currentTitle=nav.find(n=>n[0]===tab)?.[1]||'Tổng quan'
 
@@ -215,13 +260,13 @@ export default function App() {
           </div>
         )) : <Empty text="Chưa có thông báo. Thông báo sẽ xuất hiện tại đây khi hệ thống được cấu hình." />}
       </div>
-      <div className="panel settings-panel"><h3>Loại thông báo (chưa lưu được)</h3>
-        {['Đến lịch trực nhật','Nhắc nhiệm vụ chưa hoàn thành','Yêu cầu trực nhật bổ sung','Tổ trưởng thay đổi phân công','Lịch trực mới','Xác nhận vi phạm'].map(x => (
-          <label className="toggle-row" key={x}>{x}<input type="checkbox" defaultChecked disabled /></label>
-        ))}
+      <div className="panel settings-panel"><h3>Thông báo đẩy trên thiết bị</h3>
+        <p className="muted">{pushConfigured?'Bật thông báo để nhận nhắc lịch trực ngay cả khi không mở website.':'Chưa cấu hình Firebase Web Push cho website. Quản trị viên cần bổ sung các biến VITE_FIREBASE_* trên Vercel.'}</p>
+        <button className="primary" onClick={enablePush} disabled={!pushConfigured}><Bell size={16}/> {pushConfigured?'Đăng ký thiết bị này':'Chưa sẵn sàng'}</button>
+        <p className="fine-print">Trên iPhone/iPad cần iOS/iPadOS 16.4 trở lên và thêm website vào Màn hình chính trước khi cấp quyền thông báo.</p>
       </div>
     </section>}
-    {tab==='settings'&&<section className="content"><PageHeading title="Cài đặt" desc="Cấu hình tài khoản và thông báo trên thiết bị."/><div className="settings-layout"><div className="panel"><h3>Tài khoản hiện tại</h3><div className="account-box"><div className="avatar large">{profile?.full_name?.[0]||'L'}</div><div><b>{profile?.full_name||'Chế độ xem thử'}</b><p className="muted">{session?.user?.email||'Chưa có email'}</p><span className="role-tag">{roleNames[role]}</span></div></div><button className="secondary" onClick={signOut}><LogOut size={16}/> Đăng xuất</button></div><div className="panel"><h3>Thông báo trên điện thoại</h3><p className="muted">Cho phép trình duyệt gửi thông báo khi đến lịch trực, có thay đổi phân công hoặc yêu cầu trực bổ sung.</p><button className="primary" onClick={enablePush}><Bell size={16}/> Yêu cầu quyền thông báo</button><p className="fine-print">Push khi đóng website cần Firebase Web Push, service worker và hàm gửi tin phía máy chủ được cấu hình. iPhone cần iOS/iPadOS 16.4 trở lên và website được thêm vào Màn hình chính.</p></div><div className="panel"><h3>Ứng dụng</h3><p className="muted">Class Duty Manager · PWA</p><button className="secondary" onClick={()=>window.location.reload()}><RefreshCw size={16}/> Tải lại ứng dụng</button></div></div></section>}
+    {tab==='settings'&&<section className="content"><PageHeading title="Cài đặt" desc="Cấu hình tài khoản và thông báo trên thiết bị."/><div className="settings-layout"><div className="panel"><h3>Tài khoản hiện tại</h3><div className="account-box"><div className="avatar large">{profile?.full_name?.[0]||'L'}</div><div><b>{profile?.full_name||'Chế độ xem thử'}</b><p className="muted">{session?.user?.email||'Chưa có email'}</p><span className="role-tag">{roleNames[role]}</span></div></div><button className="secondary" onClick={signOut}><LogOut size={16}/> Đăng xuất</button></div><div className="panel"><h3>Thông báo trên điện thoại</h3><p className="muted">Cho phép trình duyệt gửi thông báo khi đến lịch trực, có thay đổi phân công hoặc yêu cầu trực bổ sung.</p><button className="primary" onClick={enablePush} disabled={!pushConfigured}><Bell size={16}/> {pushConfigured?'Bật thông báo trên thiết bị':'Firebase chưa được cấu hình'}</button><p className="fine-print">{pushConfigured?'Thiết bị sẽ đăng ký nhận thông báo qua Firebase Cloud Messaging.':'Cần cấu hình Firebase Web App và VAPID key trong biến môi trường Production của Vercel.'} iPhone/iPad cần iOS/iPadOS 16.4 trở lên và website được thêm vào Màn hình chính.</p></div><div className="panel"><h3>Ứng dụng</h3><p className="muted">Class Duty Manager · PWA</p><button className="secondary" onClick={()=>window.location.reload()}><RefreshCw size={16}/> Tải lại ứng dụng</button></div></div></section>}
     </main>
     {showDuty&&<Modal title="Phân công trực nhật theo tuần" close={()=>setShowDuty(false)}><form className="modal-form" onSubmit={saveDuty}><label>Tổ<select disabled={!canManage} value={dutyForm.team_id} onChange={e=>{setDutyForm({team_id:e.target.value});setDailyAssignees({});setDaysOff({})}}>{teams.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label><label>Tuần bắt đầu (chọn ngày bất kỳ trong tuần)<input type="date" value={weekStart} onChange={e=>{setWeekStart(weekKey(e.target.value));setDailyAssignees({});setDaysOff({})}} required/></label><p className="muted">Mỗi ngày đi học phân công tối đa 2 học sinh. Với ngày nghỉ, chọn “Không trực”.</p>{weekdays(weekStart).map((date,i)=><div key={date}><label>{['Thứ Hai','Thứ Ba','Thứ Tư','Thứ Năm','Thứ Sáu'][i]} · {new Date(date+'T12:00:00').toLocaleDateString('vi-VN')}<select value={daysOff[date]?'__DAY_OFF__':(dailyAssignees[date]||[])[0]||''} onChange={e=>{if(e.target.value==='__DAY_OFF__'){setDaysOff(v=>({...v,[date]:true}));setDailyAssignees(v=>({...v,[date]:[]}))}else{setDaysOff(v=>({...v,[date]:false}));setDailyAssignees(v=>({...v,[date]:[e.target.value,(v[date]||[])[1]||'']}))}}}><option value="">Chọn học sinh thứ nhất</option><option value="__DAY_OFF__">Ngày nghỉ – không trực</option>{students.filter(s=>s.team_id===dutyForm.team_id&&s.role!=='teacher'&&s.role!=='class_leader').map(s=><option key={s.id} value={s.id}>{s.full_name}</option>)}</select></label><label>Học sinh thứ hai (không bắt buộc)<select disabled={Boolean(daysOff[date])} value={(dailyAssignees[date]||[])[1]||''} onChange={e=>setDailyAssignees(v=>({...v,[date]:[(v[date]||[])[0]||'',e.target.value]}))}><option value="">Không chọn</option>{students.filter(s=>s.team_id===dutyForm.team_id&&s.role!=='teacher'&&s.role!=='class_leader'&&s.id!==(dailyAssignees[date]||[])[0]).map(s=><option key={s.id} value={s.id}>{s.full_name}</option>)}</select></label>{daysOff[date]&&<p className="muted">Ngày này không có phân công trực nhật.</p>}</div>)}<button className="primary full" disabled={busy}>{busy?'Đang lưu...':'Lưu phân công tuần'}</button></form></Modal>}
     {showStudent&&<Modal title="Thêm học sinh" close={()=>setShowStudent(false)}><form className="modal-form" onSubmit={addStudent}><label>Họ và tên<input required value={studentForm.full_name} onChange={e=>setStudentForm({...studentForm,full_name:e.target.value})}/></label><label>Mã học sinh<input required value={studentForm.student_code} onChange={e=>setStudentForm({...studentForm,student_code:e.target.value})}/></label><label>Mật khẩu tạm thời<input type="password" minLength={8} maxLength={72} required value={studentForm.password} onChange={e=>setStudentForm({...studentForm,password:e.target.value})}/></label><label>Tổ<select value={studentForm.team_id} onChange={e=>setStudentForm({...studentForm,team_id:e.target.value})}>{teams.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label><label>Vai trò<select value={studentForm.role} onChange={e=>setStudentForm({...studentForm,role:e.target.value as Role})}><option value="member">Thành viên</option><option value="team_leader">Tổ trưởng</option></select></label><button className="primary full" disabled={busy}>{busy?'Đang tạo tài khoản...':'Thêm học sinh'}</button></form></Modal>}
