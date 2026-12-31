@@ -157,6 +157,7 @@ export default function App() {
       setDuties(v=>[...v.filter(d=>!(d.team_id===dutyForm.team_id&&d.week_key===weekStart&&d.task_name===DUTY_TASK)),...next,...offRows])
       setBusy(false);setShowDuty(false);flash('Đã lưu lịch trực nhật và ngày nghỉ');return
     }
+    const client = supabase
     const [existingResult,offResult]=await Promise.all([
       supabase.from('duties').select('id,duty_date,assignee_id').eq('team_id',dutyForm.team_id).eq('week_key',weekStart).eq('task_name',DUTY_TASK).order('created_at'),
       supabase.from('duty_day_offs').select('id,duty_date').eq('team_id',dutyForm.team_id).eq('week_key',weekStart)
@@ -193,7 +194,7 @@ export default function App() {
     }
     const notificationResults = await Promise.all([...recipientDates.entries()].map(async ([user_id, assignedDates]) => {
       const dateLabels = assignedDates.map(date => new Date(date + 'T12:00:00').toLocaleDateString('vi-VN')).join(', ');
-      const { error } = await supabase.functions.invoke('send-push-notification', {
+      const { error } = await client.functions.invoke('send-push-notification', {
         body: {
           user_id,
           title: 'Bạn có lịch trực nhật mới',
