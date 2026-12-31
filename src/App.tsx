@@ -184,7 +184,27 @@ export default function App() {
         if(result?.error){setBusy(false);setError(result.error.message);return}
       }
     }
-    setBusy(false);setShowDuty(false);setDailyAssignees({});setDaysOff({});await loadDuties();flash('Đã lưu phân công trực nhật trong tuần')
+    const newlyAssigned = assignments.filter(a => !existing.some(old => old.duty_date === a.duty_date && old.assignee_id === a.assignee_id));
+    const recipientDates = new Map<string, string[]>();
+    for (const assignment of newlyAssigned) {
+      const list = recipientDates.get(assignment.assignee_id) || [];
+      list.push(assignment.duty_date);
+      recipientDates.set(assignment.assignee_id, list);
+    }
+    const notificationResults = await Promise.all([...recipientDates.entries()].map(async ([user_id, assignedDates]) => {
+      const dateLabels = assignedDates.map(date => new Date(date + 'T12:00:00').toLocaleDateString('vi-VN')).join(', ');
+      const { error } = await supabase.functions.invoke('send-push-notification', {
+        body: {
+          user_id,
+          title: 'Bạn có lịch trực nhật mới',
+          body: 'Bạn được phân công trực nhật vào: ' + dateLabels + '. Mở Class Duty Manager để xem chi tiết.'
+        }
+      });
+      return !error;
+    }));
+    const failedNotifications = notificationResults.filter(ok => !ok).length;
+    setBusy(false);setShowDuty(false);setDailyAssignees({});setDaysOff({});await loadDuties();
+    flash(failedNotifications ? 'Đã lưu lịch; có ' + failedNotifications + ' thông báo chưa gửi được.' : 'Đã lưu lịch và gửi thông báo cho học sinh được phân công.');
   }
   async function updateStatus(d:Duty,status:Duty['status']){if(!supabase){setDuties(v=>v.map(x=>x.id===d.id?{...x,status}:x));return}const {error}=await supabase.from('duties').update({status}).eq('id',d.id);if(error)setError(error.message);else loadDuties()}
   async function confirmDuty(d:Duty){if(!canConfirm||d.status!=='done'||(role==='team_leader'&&d.team_id!==myTeamId))return;if(!supabase){setDuties(v=>v.map(x=>x.id===d.id?{...x,confirmed:true}:x));return}const {error}=await supabase.from('duties').update({confirmed:true}).eq('id',d.id);if(error)setError(error.message);else loadDuties()}
