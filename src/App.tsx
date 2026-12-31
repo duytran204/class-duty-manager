@@ -287,7 +287,7 @@ function DutyTable({duties,teams,students,onStatus,onConfirm,canConfirm,canEditS
         <td>{teams.find(t=>t.id===d.team_id)?.name||'—'}</td>
         <td>{d.is_day_off?'—':students.find(s=>s.id===d.assignee_id)?.full_name||'Chưa phân công'}</td>
         <td>{d.is_day_off?<span className="muted">Không áp dụng</span>:<select className="status-select" disabled={!canEditStatus(d)} value={d.status} onChange={e=>onStatus(d,e.target.value as Duty['status'])}><option value="todo">Chưa thực hiện</option><option value="doing">Đang thực hiện</option><option value="done">Đã hoàn thành</option></select>}</td>
-        <td>{d.is_day_off?<span className="muted">—</span>:d.confirmed ? <span className="confirmed-label"><CheckCircle2 size={14}/> Đã xác nhận</span> : canConfirm ? <button className="text-btn" onClick={()=>onConfirm(d)}>Xác nhận</button> : <span className="muted">Chờ xác nhận</span>}</td>
+        <td>{d.is_day_off?<span className="muted">—</span>:d.confirmed ? <span className="confirmed-label"><CheckCircle2 size={14}/> Đã xác nhận</span> : canConfirm && d.status==='done' ? <button className="text-btn" onClick={()=>onConfirm(d)}>Xác nhận</button> : <span className="muted">Chờ học sinh hoàn thành</span>}</td>
         <td>{canAssign && onDelete ? <button className="icon-btn danger" onClick={()=>onDelete(d)}><Trash2 size={15}/></button> : null}</td>
       </tr>
     ))}</tbody></table>
