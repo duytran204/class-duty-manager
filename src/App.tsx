@@ -78,7 +78,8 @@ export default function App() {
     return ()=>subscription.unsubscribe()
   },[])
   useEffect(()=>{
-    if(!supabase||!session?.user) return
+    const client=supabase
+    if(!client||!session?.user) return
     let alive=true
     setProfileLoading(true)
     setProfileError('')
@@ -92,7 +93,7 @@ export default function App() {
         return
       }
       setProfile(p)
-      const {error:reminderError}=await supabase.rpc('generate_duty_reminders')
+      const {error:reminderError}=await client.rpc('generate_duty_reminders')
       if(reminderError) console.warn('Could not generate duty reminders:',reminderError.message)
       await Promise.all([loadTeams(),loadStudents(),loadDuties(),loadNotices()])
       if(alive)setProfileLoading(false)
