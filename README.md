@@ -10,11 +10,12 @@
 - Cập nhật trạng thái, tổ trưởng/lớp trưởng xác nhận.
 - Báo cáo vi phạm: chỉ số lần đã xác nhận và không được miễn; cảnh báo khi > 3 lần/tuần.
 - Yêu cầu trực nhật bổ sung.
-- Trang lịch sử thông báo; các công tắc tùy chọn thông báo hiện chưa lưu cấu hình người dùng.
+- Trung tâm thông báo có bộ lọc tất cả/chưa đọc/đã đọc, đánh dấu đã đọc hàng loạt và cập nhật Realtime.
+- Tự tạo thông báo khi phân công/đổi người trực, báo hoàn thành và xác nhận; nhắc lịch hôm nay/ngày mai và cảnh báo nhiệm vụ quá hạn khi người dùng mở ứng dụng.
 - Supabase Auth/Postgres và chính sách RLS khởi tạo.
 - PWA manifest, service worker FCM và Edge Function gửi push mẫu.
 
-**Trạng thái bàn giao:** Đây là bộ mã nguồn triển khai được, không phải website đã được đưa lên Internet. Chế độ xem thử dùng dữ liệu tạm trong bộ nhớ; dữ liệu chỉ lưu lâu dài sau khi kết nối Supabase. Push thật cần cấu hình Firebase và triển khai hàm server có kiểm tra vai trò; chưa có luồng đăng ký FCM token ở giao diện. Cần hoàn tất các bước dưới đây trước khi dùng chính thức.
+**Trạng thái bàn giao:** Trung tâm thông báo trong ứng dụng được lưu trong Supabase và cập nhật trực tiếp qua Realtime. Nhắc lịch và cảnh báo quá hạn được tạo khi người dùng đăng nhập/mở ứng dụng; lịch nhắc chạy ngay cả khi mọi người đóng website cần cấu hình thêm lịch chạy máy chủ. Thông báo đẩy khi đóng website vẫn cần cấu hình Firebase/FCM và secrets tương ứng.
 
 ## 1. Yêu cầu
 
@@ -75,7 +76,7 @@ supabase functions deploy create-account
 supabase secrets set FIREBASE_PROJECT_ID=... FIREBASE_CLIENT_EMAIL=... FIREBASE_PRIVATE_KEY="..."
 supabase functions deploy send-push
 ```
-8. Gọi Edge Function từ workflow phía máy chủ sau khi tạo sự kiện. Trước khi gửi, đọc `notification_preferences` để tôn trọng cài đặt; khử trùng lặp theo event/user/category trong một bảng log sự kiện (nên bổ sung trước production).
+8. Trung tâm thông báo trong ứng dụng được tạo bằng trigger database và có khóa chống trùng `event_key`. Để gửi FCM khi website đóng, cần bổ sung workflow máy chủ gửi theo các thông báo mới và cấu hình secrets; không đưa private key vào frontend.
 
 **Lưu ý iPhone:** Web Push được hỗ trợ trên iOS/iPadOS 16.4+ đối với web app đã thêm vào Màn hình chính. Quyền thông báo phải được yêu cầu sau thao tác trực tiếp của người dùng. Trình duyệt/hệ điều hành có thể giới hạn thời điểm hiển thị.
 
