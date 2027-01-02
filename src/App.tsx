@@ -85,7 +85,7 @@ export default function App() {
     setProfileError('')
     setProfile(null)
     ;(async()=>{
-      const {data:p,error:profileFetchError}=await supabase.from('profiles').select('*').eq('id',session.user.id).single()
+      const {data:p,error:profileFetchError}=await client.from('profiles').select('*').eq('id',session.user.id).single()
       if(!alive)return
       if(profileFetchError || !p){
         setProfileError(profileFetchError?.message || 'Tài khoản chưa có hồ sơ trong bảng profiles.')
@@ -101,9 +101,10 @@ export default function App() {
     return ()=>{alive=false}
   },[session])
   useEffect(()=>{
-    if(!supabase || !session?.user?.id) return
+    const client=supabase
+    if(!client || !session?.user?.id) return
     const userId=session.user.id as string
-    const channel=supabase.channel(`notifications-${userId}`)
+    const channel=client.channel(`notifications-${userId}`)
       .on('postgres_changes',{event:'INSERT',schema:'public',table:'notifications',filter:`user_id=eq.${userId}`},payload=>{
         const notice=payload.new as Notice
         setNotices(current=>[notice,...current.filter(item=>item.id!==notice.id)].slice(0,50))
@@ -112,7 +113,7 @@ export default function App() {
         }
       })
       .subscribe()
-    return ()=>{ void supabase.removeChannel(channel) }
+    return ()=>{ void client.removeChannel(channel) }
   },[session?.user?.id])
   async function loadTeams(){
     if(!supabase)return
